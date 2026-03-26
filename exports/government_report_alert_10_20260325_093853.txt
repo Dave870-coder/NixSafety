@@ -1,0 +1,14 @@
+---- EMERGENCY INCIDENT REPORT ----
+Incident Type: Robbery
+Location: Central District
+Severity: CRITICAL
+Reported By: Demo Citizen
+Verified By: Security ID 3
+Time Reported: 2026-03-25 07:12:43
+Time Verified: 2026-03-25 08:38:53
+Status: VERIFIED
+Verification Note: Verified by community security
+Photo Evidence: N/A
+----------------------------------
+Description:
+Validation flow test

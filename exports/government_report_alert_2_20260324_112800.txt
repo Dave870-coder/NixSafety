@@ -1,0 +1,14 @@
+---- EMERGENCY INCIDENT REPORT ----
+Incident Type: Fire
+Location: illsan remo
+Severity: HIGH
+Reported By: dave
+Verified By: Security ID 1
+Time Reported: 2026-03-24 10:27:09
+Time Verified: 2026-03-24 10:27:13
+Status: VERIFIED
+Verification Note: Auto-verified by demo mode
+Photo Evidence: N/A
+----------------------------------
+Description:
+Demo emergency simulation for full verification pipeline.

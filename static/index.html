@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NixSafety Receiver</title>
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#b30000">
+  <style>
+    :root {
+      --bg: #0f0f0f;
+      --panel: #1b1b1b;
+      --text: #f2f2f2;
+      --muted: #b6b6b6;
+      --danger: #cf1f1f;
+      --danger-strong: #ff0000;
+      --ok: #00a86b;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 10% 10%, rgba(207, 31, 31, 0.2), transparent 45%),
+        radial-gradient(circle at 90% 20%, rgba(255, 255, 255, 0.05), transparent 35%),
+        linear-gradient(145deg, #0c0c0c 0%, #171717 50%, #111111 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 64px 20px 20px;
+      transition: background-color 160ms ease-in-out;
+    }
+
+    .top-status-bar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 1000;
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      background: rgba(10, 10, 10, 0.82);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      backdrop-filter: blur(6px);
+    }
+
+    .top-status-label {
+      font-size: 0.78rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-weight: 700;
+    }
+
+    .status-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+      animation: pulse 1.1s ease-in-out infinite;
+      box-shadow: 0 0 0 0 rgba(255, 0, 0, 0.45);
+    }
+
+    .dot-ok {
+      background: #00d179;
+      box-shadow: 0 0 0 0 rgba(0, 209, 121, 0.45);
+    }
+
+    .dot-warn {
+      background: #ff5252;
+      box-shadow: 0 0 0 0 rgba(255, 82, 82, 0.45);
+    }
+
+    .panel {
+      width: min(680px, 100%);
+      background: rgba(27, 27, 27, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 16px;
+      padding: 22px;
+      backdrop-filter: blur(4px);
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      letter-spacing: 0.5px;
+      font-size: clamp(1.3rem, 3vw, 1.8rem);
+    }
+
+    p { margin: 0 0 14px; color: var(--muted); }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 10px 0 16px;
+    }
+
+    button {
+      border: 0;
+      border-radius: 10px;
+      padding: 12px 16px;
+      cursor: pointer;
+      font-weight: 700;
+      transition: transform 120ms ease, filter 120ms ease;
+    }
+
+    button:hover { transform: translateY(-1px); filter: brightness(1.08); }
+
+    .primary {
+      background: linear-gradient(135deg, #ff4141, #b30000);
+      color: #fff;
+    }
+
+    .secondary {
+      background: #2a2a2a;
+      color: #f0f0f0;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .danger {
+      background: #7d1111;
+      color: #fff;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      padding: 6px 10px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      margin-right: 8px;
+      margin-bottom: 8px;
+    }
+
+    .ok { background: rgba(0, 168, 107, 0.18); color: #6ef0c0; }
+    .warn { background: rgba(207, 31, 31, 0.2); color: #ff8f8f; }
+
+    #log {
+      margin-top: 14px;
+      max-height: 180px;
+      overflow: auto;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 10px;
+      background: #111;
+      padding: 10px;
+      font-family: Consolas, Monaco, monospace;
+      font-size: 0.88rem;
+      line-height: 1.45;
+      white-space: pre-wrap;
+    }
+
+    body.flash {
+      animation: flash 0.6s linear 6;
+    }
+
+    @keyframes flash {
+      0%, 100% { background-color: transparent; }
+      50% { background-color: rgba(255, 0, 0, 0.35); }
+    }
+
+    @keyframes pulse {
+      0% { transform: scale(0.95); }
+      70% { transform: scale(1.12); }
+      100% { transform: scale(0.95); }
+    }
+  </style>
+</head>
+<body>
+  <div class="top-status-bar">
+    <span class="top-status-label">Desktop Alarm Relay</span>
+    <span id="realtimeServerDot" class="status-dot dot-warn" aria-hidden="true"></span>
+    <span id="realtimeServerStatus" class="badge warn">Waiting for Connection</span>
+  </div>
+
+  <main class="panel">
+    <h1>Community Emergency Alert Receiver</h1>
+    <p>Activate once to allow alarm playback on this device, then keep this app open or installed for live + background alerts.</p>
+
+    <div>
+      <span id="armStatus" class="badge warn">System Not Armed</span>
+      <span id="pushStatus" class="badge warn">Push Not Enabled</span>
+      <span id="wsStatus" class="badge warn">Desktop App Required</span>
+    </div>
+
+    <div class="row">
+      <button class="primary" onclick="armSystem()">🔓 Activate Alert System</button>
+      <button class="secondary" onclick="enablePushNotifications()">🔔 Enable Background Notifications</button>
+      <button id="installBtn" class="secondary" style="display:none">📲 Install App</button>
+      <button class="danger" onclick="stopAlarm()">⛔ Stop Alarm</button>
+    </div>
+
+    <p><strong>Desktop mode:</strong> keep this receiver app open on your device while the desktop command center is active. Alarm commands are delivered through the local app relay.</p>
+
+    <audio id="alarm" src="/static/alarm.mp3" preload="auto"></audio>
+    <div id="log"></div>
+  </main>
+
+  <script>
+    let isArmed = false;
+    let deferredPrompt = null;
+    let fallbackOscillator = null;
+    let fallbackGain = null;
+    let audioCtx = null;
+
+    // Fill these values from Firebase Console for production push notifications.
+    const FIREBASE_CONFIG = {
+      apiKey: "",
+      authDomain: "",
+      projectId: "",
+      messagingSenderId: "",
+      appId: ""
+    };
+    const FIREBASE_VAPID_KEY = "";
+
+    const alarm = document.getElementById("alarm");
+    const armStatus = document.getElementById("armStatus");
+    const pushStatus = document.getElementById("pushStatus");
+    const wsStatus = document.getElementById("wsStatus");
+    const realtimeServerDot = document.getElementById("realtimeServerDot");
+    const realtimeServerStatus = document.getElementById("realtimeServerStatus");
+    const installBtn = document.getElementById("installBtn");
+    const logEl = document.getElementById("log");
+
+    function log(message) {
+      const stamp = new Date().toLocaleTimeString();
+      logEl.textContent = `[${stamp}] ${message}\n` + logEl.textContent;
+    }
+
+    function setBadge(element, text, ok) {
+      element.textContent = text;
+      element.className = `badge ${ok ? "ok" : "warn"}`;
+    }
+
+    function setRelayState(isReady) {
+      setBadge(realtimeServerStatus, isReady ? "Ready" : "Waiting for Connection", isReady);
+      realtimeServerDot.className = `status-dot ${isReady ? "dot-ok" : "dot-warn"}`;
+      setBadge(wsStatus, isReady ? "Desktop Ready" : "Desktop App Required", isReady);
+    }
+
+    async function armSystem() {
+      try {
+        alarm.volume = 1.0;
+        alarm.loop = false;
+        await alarm.play();
+        alarm.pause();
+        alarm.currentTime = 0;
+        isArmed = true;
+        setBadge(armStatus, "System Armed", true);
+        log("System armed. Browser audio permission is now unlocked.");
+        alert("✅ System Armed! Ready for alerts.");
+      } catch (err) {
+        isArmed = false;
+        setBadge(armStatus, "System Not Armed", false);
+        log(`Arm failed: ${err}`);
+        alert("Could not activate alarm audio. Check device sound permissions.");
+      }
+    }
+
+    function startFallbackSiren() {
+      if (!window.AudioContext && !window.webkitAudioContext) {
+        return;
+      }
+      if (!audioCtx) {
+        const Context = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new Context();
+      }
+      if (fallbackOscillator) {
+        return;
+      }
+      fallbackOscillator = audioCtx.createOscillator();
+      fallbackGain = audioCtx.createGain();
+      fallbackOscillator.type = "square";
+      fallbackOscillator.frequency.value = 880;
+      fallbackGain.gain.value = 0.15;
+      fallbackOscillator.connect(fallbackGain);
+      fallbackGain.connect(audioCtx.destination);
+      fallbackOscillator.start();
+    }
+
+    function stopFallbackSiren() {
+      if (fallbackOscillator) {
+        fallbackOscillator.stop();
+        fallbackOscillator.disconnect();
+        fallbackOscillator = null;
+      }
+      if (fallbackGain) {
+        fallbackGain.disconnect();
+        fallbackGain = null;
+      }
+    }
+
+    async function playAlarmLoop() {
+      alarm.volume = 1.0;
+      alarm.loop = true;
+      try {
+        await alarm.play();
+      } catch (err) {
+        log(`Audio file play failed, using fallback siren: ${err}`);
+        startFallbackSiren();
+      }
+    }
+
+    function stopAlarm() {
+      alarm.pause();
+      alarm.currentTime = 0;
+      stopFallbackSiren();
+      document.body.classList.remove("flash");
+      log("Alarm stopped by user.");
+    }
+
+    function handleRemoteStop(reason) {
+      stopAlarm();
+      log(`Stop received: ${reason || "No reason provided"}`);
+    }
+
+    async function setupFirebaseMessaging(registration) {
+      const hasFirebaseConfig = Object.values(FIREBASE_CONFIG).every((value) => String(value || "").trim());
+      if (!hasFirebaseConfig || !FIREBASE_VAPID_KEY.trim()) {
+        log("Firebase config not set; using browser notification fallback only.");
+        return null;
+      }
+
+      try {
+        const firebaseAppModule = await import("https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js");
+        const firebaseMessagingModule = await import("https://www.gstatic.com/firebasejs/10.12.5/firebase-messaging.js");
+        const app = firebaseAppModule.initializeApp(FIREBASE_CONFIG);
+        const messaging = firebaseMessagingModule.getMessaging(app);
+        const token = await firebaseMessagingModule.getToken(messaging, {
+          vapidKey: FIREBASE_VAPID_KEY,
+          serviceWorkerRegistration: registration
+        });
+        return token || null;
+      } catch (err) {
+        log(`Firebase messaging setup failed: ${err}`);
+        return null;
+      }
+    }
+
+    async function enablePushNotifications() {
+      if (!("serviceWorker" in navigator)) {
+        log("Service workers are not supported on this browser.");
+        return;
+      }
+      if (!("Notification" in window)) {
+        log("Notifications are not supported on this browser.");
+        return;
+      }
+
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setBadge(pushStatus, "Push Not Enabled", false);
+        log("Notification permission denied.");
+        return;
+      }
+
+      try {
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: null
+        }).catch(() => null);
+
+        const firebaseToken = await setupFirebaseMessaging(registration);
+
+        const tokenPayload = {
+          token: firebaseToken || (subscription ? JSON.stringify(subscription) : `permission:${Date.now()}`)
+        };
+
+        const response = await fetch("/save-token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(tokenPayload)
+        });
+
+        if (!response.ok) {
+          throw new Error(`Token save failed (${response.status})`);
+        }
+
+        setBadge(pushStatus, "Push Enabled", true);
+        log("Background notifications enabled and token sent to backend.");
+      } catch (err) {
+        setBadge(pushStatus, "Push Not Enabled", false);
+        log(`Push setup failed: ${err}`);
+      }
+    }
+
+    window.addEventListener("beforeinstallprompt", (event) => {
+      event.preventDefault();
+      deferredPrompt = event;
+      installBtn.style.display = "inline-block";
+      log("Install prompt is available.");
+    });
+
+    installBtn.addEventListener("click", async () => {
+      if (!deferredPrompt) {
+        return;
+      }
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      installBtn.style.display = "none";
+    });
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js")
+        .then(() => log("Service Worker registered."))
+        .catch((err) => log(`Service Worker registration failed: ${err}`));
+    }
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", async (event) => {
+        if (event.data && event.data.type === "ALERT") {
+          document.body.classList.add("flash");
+          setTimeout(() => document.body.classList.remove("flash"), 3800);
+          if (isArmed) {
+            await playAlarmLoop();
+          }
+        }
+      });
+    }
+
+    setRelayState(true);
+    log("Realtime web channel removed. Use desktop relay commands for alarm updates.");
+  </script>
+</body>
+</html>

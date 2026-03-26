@@ -1,0 +1,14 @@
+---- EMERGENCY INCIDENT REPORT ----
+Incident Type: Fire
+Location: Central District
+Severity: HIGH
+Reported By: Demo Citizen
+Verified By: Security ID 3
+Time Reported: 2026-03-25 07:30:05
+Time Verified: 2026-03-25 07:30:09
+Status: VERIFIED
+Verification Note: Auto-verified by demo mode
+Photo Evidence: N/A
+----------------------------------
+Description:
+Demo emergency simulation for full verification pipeline.
