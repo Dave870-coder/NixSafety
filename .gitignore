@@ -26,3 +26,6 @@ Thumbs.db
 build/
 dist/
 *.egg-info/
+
+# Ignore accidental nested repo metadata
+NixSafety/
