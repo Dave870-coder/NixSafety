@@ -1,5 +1,11 @@
 ﻿# NixSafety Desktop App - Setup, Usage, and Hackathon Run Guide
 
+## Current Verified Status (2026-03-29)
+
+- Desktop startup and all core validation scripts pass in `.venv`.
+- Global alarm controls synchronize with phone QR broadcast state.
+- Phone broadcast page provides a large red bell emergency UI with continuous ring and vibration behavior while active.
+
 ## 1. Prerequisites
 
 - Windows 10/11, macOS 12+, or Linux
@@ -91,16 +97,16 @@ Recommended run configuration:
 ## 6. Verify Everything Before Demo
 
 ```powershell
-python test_startup.py
-python test_app_startup.py
-python comprehensive_verification.py
+c:/Users/Dave/Documents/NixSafety/.venv/Scripts/python.exe test_startup.py
+c:/Users/Dave/Documents/NixSafety/.venv/Scripts/python.exe test_app_startup.py
+c:/Users/Dave/Documents/NixSafety/.venv/Scripts/python.exe comprehensive_verification.py
 ```
 
 Optional:
 
 ```powershell
-python -m pytest -q
-python -m compileall .
+c:/Users/Dave/Documents/NixSafety/.venv/Scripts/python.exe -m pytest -q
+c:/Users/Dave/Documents/NixSafety/.venv/Scripts/python.exe -m compileall .
 ```
 
 ## 7. Troubleshooting

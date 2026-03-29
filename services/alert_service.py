@@ -11,6 +11,14 @@ from models import Alert
 class AlertService:
     """Service for alert-related operations"""
 
+    DEMO_USER_EMAILS = (
+        'john.smith@email.com',
+        'maria.garcia@email.com',
+        'ahmed.hassan@email.com',
+        'sarah.williams@email.com',
+        'david.chen@email.com',
+    )
+
     def __init__(self, db_manager: DatabaseManager):
         self.db = db_manager
 
@@ -51,6 +59,41 @@ class AlertService:
     def _severity_rank(severity: str) -> int:
         mapping = {'critical': 4, 'high': 3, 'medium': 2, 'low': 1}
         return mapping.get((severity or 'medium').lower(), 2)
+
+    def _non_demo_filter_clause(self, table_alias: str = 'alerts') -> str:
+        """SQL predicate that hides non-production/demo-like records from operational views."""
+        prefix = f'{table_alias}.' if table_alias else ''
+        email_list = ', '.join(f"'{email}'" for email in self.DEMO_USER_EMAILS)
+        return f"""
+            AND {prefix}user_id NOT IN (
+                SELECT id FROM users WHERE LOWER(email) IN ({email_list})
+            )
+            AND LOWER(COALESCE({prefix}incident_type, '')) NOT LIKE '%demo%'
+            AND LOWER(COALESCE({prefix}incident_type, '')) NOT LIKE '%sample%'
+            AND LOWER(COALESCE({prefix}incident_type, '')) NOT LIKE '%test%'
+            AND LOWER(COALESCE({prefix}description, '')) NOT LIKE '%demo%'
+            AND LOWER(COALESCE({prefix}description, '')) NOT LIKE '%sample%'
+            AND LOWER(COALESCE({prefix}description, '')) NOT LIKE '%test%'
+        """
+
+    def purge_demo_alerts(self) -> int:
+        """Delete alerts generated from known demo users to keep production dashboards clean."""
+        demo_rows = self.db.fetch_all(
+            f"""
+            SELECT id
+            FROM alerts
+            WHERE user_id IN (
+                SELECT id FROM users WHERE LOWER(email) IN ({', '.join(f"'{email}'" for email in self.DEMO_USER_EMAILS)})
+            )
+            """
+        )
+
+        deleted = 0
+        for (alert_id,) in demo_rows:
+            success, _ = self.delete_alert(int(alert_id))
+            if success:
+                deleted += 1
+        return deleted
 
     def _get_user_role(self, user_id: int) -> Optional[str]:
         row = self.db.fetch_one('SELECT role FROM users WHERE id = ?', (user_id,))
@@ -282,26 +325,27 @@ class AlertService:
         return self._row_to_alert(result) if result else None
 
     def get_all_alerts(self, limit: int = None) -> List[Alert]:
-        query = self._select_base_query() + ' ORDER BY timestamp DESC'
+        query = self._select_base_query() + f' WHERE 1=1 {self._non_demo_filter_clause()} ORDER BY timestamp DESC'
         if limit:
             query += f' LIMIT {limit}'
         return [self._row_to_alert(row) for row in self.db.fetch_all(query)]
 
     def get_alerts_by_type(self, incident_type: str) -> List[Alert]:
-        query = self._select_base_query() + ' WHERE incident_type = ? ORDER BY timestamp DESC'
+        query = self._select_base_query() + f' WHERE incident_type = ? {self._non_demo_filter_clause()} ORDER BY timestamp DESC'
         return [self._row_to_alert(row) for row in self.db.fetch_all(query, (incident_type,))]
 
     def get_alerts_by_location(self, location: str) -> List[Alert]:
-        query = self._select_base_query() + ' WHERE LOWER(location) LIKE ? ORDER BY timestamp DESC'
+        query = self._select_base_query() + f' WHERE LOWER(location) LIKE ? {self._non_demo_filter_clause()} ORDER BY timestamp DESC'
         return [self._row_to_alert(row) for row in self.db.fetch_all(query, (f'%{location.lower()}%',))]
 
     def get_alerts_by_severity(self, severity: str) -> List[Alert]:
-        query = self._select_base_query() + ' WHERE severity = ? ORDER BY timestamp DESC'
+        query = self._select_base_query() + f' WHERE severity = ? {self._non_demo_filter_clause()} ORDER BY timestamp DESC'
         return [self._row_to_alert(row) for row in self.db.fetch_all(query, (severity,))]
 
     def get_recent_alerts(self, hours: int = 24) -> List[Alert]:
         query = self._select_base_query() + """
             WHERE datetime(timestamp) > datetime('now', '-' || ? || ' hours')
+        """ + self._non_demo_filter_clause() + """
             ORDER BY timestamp DESC
         """
         return [self._row_to_alert(row) for row in self.db.fetch_all(query, (hours,))]
@@ -309,7 +353,8 @@ class AlertService:
     def get_alerts_for_verification(self) -> List[Alert]:
         """Community security queue: pending reports only."""
         query = self._select_base_query() + """
-            WHERE LOWER(status) = 'pending' OR LOWER(verification_status) = 'pending'
+            WHERE (LOWER(status) = 'pending' OR LOWER(verification_status) = 'pending')
+        """ + self._non_demo_filter_clause() + """
             ORDER BY timestamp DESC
         """
         return [self._row_to_alert(row) for row in self.db.fetch_all(query)]
@@ -325,7 +370,8 @@ class AlertService:
         safe_limit = max(1, min(limit, 200))
         safe_offset = max(0, offset)
 
-        where = "WHERE LOWER(status) = 'pending' OR LOWER(verification_status) = 'pending'"
+        where = "WHERE (LOWER(status) = 'pending' OR LOWER(verification_status) = 'pending')"
+        where += self._non_demo_filter_clause()
         params: list = []
 
         if severity:
@@ -348,6 +394,7 @@ class AlertService:
         """Government dashboard queue."""
         query = self._select_base_query() + """
             WHERE escalated_to_government = 1
+        """ + self._non_demo_filter_clause() + """
             ORDER BY escalated_at DESC, timestamp DESC
         """
         return [self._row_to_alert(row) for row in self.db.fetch_all(query)]
@@ -357,11 +404,14 @@ class AlertService:
         safe_limit = max(1, min(limit, 200))
         safe_offset = max(0, offset)
 
-        total_row = self.db.fetch_one('SELECT COUNT(*) FROM alerts WHERE escalated_to_government = 1')
+        total_row = self.db.fetch_one(
+            f"SELECT COUNT(*) FROM alerts WHERE escalated_to_government = 1 {self._non_demo_filter_clause()}"
+        )
         total = total_row[0] if total_row else 0
 
         query = self._select_base_query() + """
             WHERE escalated_to_government = 1
+        """ + self._non_demo_filter_clause() + """
             ORDER BY escalated_at DESC, timestamp DESC
             LIMIT ? OFFSET ?
         """
@@ -532,6 +582,7 @@ class AlertService:
                 CAST((strftime('%s', 'now') - strftime('%s', COALESCE(created_at, timestamp))) / 60 AS INTEGER) AS age_minutes
             FROM alerts
             WHERE LOWER(status) IN ('pending', 'verified', 'active', 'investigating')
+            {self._non_demo_filter_clause()}
             {where_extra}
             ORDER BY
                 CASE LOWER(COALESCE(severity, 'medium'))
@@ -577,6 +628,8 @@ class AlertService:
                 SUM(CASE WHEN assigned_to IS NULL AND LOWER(status) IN ('pending', 'verified', 'active', 'investigating') THEN 1 ELSE 0 END) AS unassigned_open,
                 SUM(CASE WHEN LOWER(status) = 'resolved' THEN 1 ELSE 0 END) AS resolved_total
             FROM alerts
+            WHERE 1=1
+            """ + self._non_demo_filter_clause() + """
             """
         )
         values = totals or (0, 0, 0)
@@ -839,12 +892,14 @@ class AlertService:
         return True, '✓ Alert updated successfully'
 
     def get_alert_count(self) -> int:
-        result = self.db.fetch_one("SELECT COUNT(*) FROM alerts WHERE LOWER(status) IN ('pending', 'verified', 'active', 'investigating')")
+        result = self.db.fetch_one(
+            f"SELECT COUNT(*) FROM alerts WHERE LOWER(status) IN ('pending', 'verified', 'active', 'investigating') {self._non_demo_filter_clause()}"
+        )
         return result[0] if result else 0
 
     def get_total_reported_count(self) -> int:
         """Fast total incident count for dashboard cards."""
-        result = self.db.fetch_one("SELECT COUNT(*) FROM alerts")
+        result = self.db.fetch_one(f"SELECT COUNT(*) FROM alerts WHERE 1=1 {self._non_demo_filter_clause()}")
         return int(result[0]) if result else 0
 
     def get_pending_verification_count(self) -> int:
@@ -853,15 +908,18 @@ class AlertService:
             """
             SELECT COUNT(*)
             FROM alerts
-            WHERE LOWER(COALESCE(status, 'pending')) = 'pending'
-               OR LOWER(COALESCE(verification_status, 'pending')) = 'pending'
+                WHERE (LOWER(COALESCE(status, 'pending')) = 'pending'
+                    OR LOWER(COALESCE(verification_status, 'pending')) = 'pending')
+                """ + self._non_demo_filter_clause() + """
             """
         )
         return int(result[0]) if result else 0
 
     def get_escalated_alert_count(self) -> int:
         """Fast escalated-alert count without loading full alert rows."""
-        result = self.db.fetch_one("SELECT COUNT(*) FROM alerts WHERE escalated_to_government = 1")
+        result = self.db.fetch_one(
+            f"SELECT COUNT(*) FROM alerts WHERE escalated_to_government = 1 {self._non_demo_filter_clause()}"
+        )
         return int(result[0]) if result else 0
 
     def get_response_time_seconds(self, alert_id: int) -> Optional[float]:
@@ -883,6 +941,8 @@ class AlertService:
         query = """
             SELECT incident_type, COUNT(*) as count
             FROM alerts
+            WHERE 1=1
+        """ + self._non_demo_filter_clause() + """
             GROUP BY incident_type
             ORDER BY count DESC
             LIMIT 1
@@ -898,6 +958,7 @@ class AlertService:
             WHERE latitude IS NOT NULL AND longitude IS NOT NULL
               AND latitude BETWEEN ? AND ?
               AND longitude BETWEEN ? AND ?
+                """ + self._non_demo_filter_clause() + """
             ORDER BY timestamp DESC
         """
         rows = self.db.fetch_all(
@@ -922,12 +983,16 @@ class AlertService:
                 SUM(CASE WHEN LOWER(status) = 'resolved' THEN 1 ELSE 0 END) AS resolved_reports,
                 SUM(CASE WHEN escalated_to_government = 1 THEN 1 ELSE 0 END) AS escalated_reports
             FROM alerts
+            WHERE 1=1
+            """ + self._non_demo_filter_clause() + """
             """
         )
         severity_rows = self.db.fetch_all(
             """
             SELECT LOWER(COALESCE(severity, 'medium')) AS severity, COUNT(*)
             FROM alerts
+            WHERE 1=1
+            """ + self._non_demo_filter_clause() + """
             GROUP BY LOWER(COALESCE(severity, 'medium'))
             """
         )
@@ -937,6 +1002,7 @@ class AlertService:
             SELECT AVG(strftime('%s', verified_at) - strftime('%s', COALESCE(created_at, timestamp)))
             FROM alerts
             WHERE verified_at IS NOT NULL
+            """ + self._non_demo_filter_clause() + """
             """
         )
 
@@ -964,6 +1030,7 @@ class AlertService:
                 MAX(COALESCE(created_at, timestamp)) AS last_seen
             FROM alerts
             WHERE datetime(COALESCE(created_at, timestamp)) > datetime('now', '-' || ? || ' hours')
+            """ + self._non_demo_filter_clause() + """
             GROUP BY location
             ORDER BY severe_reports DESC, reports DESC, last_seen DESC
             LIMIT ?
@@ -989,6 +1056,7 @@ class AlertService:
             SELECT incident_type, COUNT(*) AS reports
             FROM alerts
             WHERE datetime(COALESCE(created_at, timestamp)) > datetime('now', '-' || ? || ' hours')
+            """ + self._non_demo_filter_clause() + """
             GROUP BY incident_type
             ORDER BY reports DESC
             LIMIT ?

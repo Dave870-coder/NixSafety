@@ -6,6 +6,11 @@ It supports three operational roles:
 - community_security: verify incidents and trigger local alarms
 - government_security: monitor escalations, response readiness, and reports
 
+## Current Verified Status (2026-03-29)
+- All startup, import, and comprehensive verification scripts pass in `.venv`.
+- Phone QR broadcast page is active with large emergency bell UI, ringtone loop (user-enabled), and vibration loop on supported devices.
+- Government escalation, report export, and dashboard workflows are operational.
+
 ## Current Technology Stack
 - Language: Python 3.9+
 - Desktop UI: Tkinter + ttk
@@ -41,6 +46,45 @@ python app.py
 Start_NixSafety_Desktop.bat
 ```
 
+## Build Distributables
+
+### Windows
+Build executable:
+```powershell
+Build_Exe.bat
+```
+
+Build installer (requires Inno Setup 6):
+```powershell
+Build_Installer.bat
+```
+
+### macOS
+Build macOS app installer package (run on macOS):
+```bash
+chmod +x Build_Mac_Installer.sh
+./Build_Mac_Installer.sh
+```
+
+Output:
+- `dist/NixSafetyDesktop-macOS.pkg`
+
+### Linux
+Build Linux distributable tarball (run on Linux):
+```bash
+chmod +x Build_Linux_Installer.sh
+./Build_Linux_Installer.sh
+```
+
+Output:
+- `dist/NixSafetyDesktop-linux.tar.gz`
+
+Install on Linux target machine:
+```bash
+tar -xzf NixSafetyDesktop-linux.tar.gz
+sudo ./install.sh
+```
+
 ## IDE and Hackathon Portability
 - Open the project root as the working directory.
 - Use the `.venv` interpreter in your IDE.
@@ -55,9 +99,9 @@ Start_NixSafety_Desktop.bat
 
 ## Validation Commands
 ```powershell
-python test_imports.py
-python test_comprehensive.py
-python test_startup.py
-python test_app_startup.py
-python comprehensive_verification.py
+c:/Users/Dave/Documents/NixSafety/.venv/Scripts/python.exe test_imports.py
+c:/Users/Dave/Documents/NixSafety/.venv/Scripts/python.exe test_comprehensive.py
+c:/Users/Dave/Documents/NixSafety/.venv/Scripts/python.exe test_startup.py
+c:/Users/Dave/Documents/NixSafety/.venv/Scripts/python.exe test_app_startup.py
+c:/Users/Dave/Documents/NixSafety/.venv/Scripts/python.exe comprehensive_verification.py
 ```

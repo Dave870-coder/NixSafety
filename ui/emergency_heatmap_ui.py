@@ -5,16 +5,18 @@ Visualizes emergency alert density on a map grid
 
 import tkinter as tk
 from tkinter import ttk
-import threading
 from typing import Optional, List, Dict
 
 
 class EmergencyHeatmapUI:
     """UI component for displaying emergency alert heatmap"""
 
+    AUTO_REFRESH_MS = 10000
+
     def __init__(self):
         self._canvas = None
         self._heatmap_data = {}
+        self._refresh_job = None
 
     def create_heatmap_panel(
         self,
@@ -72,18 +74,49 @@ class EmergencyHeatmapUI:
         self._hotspots_listbox = tk.Listbox(stats_frame, height=4)
         self._hotspots_listbox.pack(fill=tk.X, expand=False)
 
-        # Auto-refresh heatmap
-        def update_heatmap():
-            while True:
+        controls = ttk.Frame(frame)
+        controls.pack(fill=tk.X, pady=(8, 0))
+
+        auto_refresh_var = tk.BooleanVar(value=False)
+
+        def cancel_refresh_job():
+            if self._refresh_job is not None and self._canvas:
                 try:
-                    threading.Event().wait(5)  # Update every 5 seconds
-                    self._canvas.after(0, lambda: self._render_heatmap(
-                        heatmap_service, alert_service, geolocation_service
-                    ))
+                    self._canvas.after_cancel(self._refresh_job)
                 except Exception:
                     pass
+            self._refresh_job = None
 
-        threading.Thread(target=update_heatmap, daemon=True).start()
+        def schedule_refresh_job():
+            cancel_refresh_job()
+            if not auto_refresh_var.get() or not self._canvas:
+                return
+            try:
+                self._refresh_job = self._canvas.after(self.AUTO_REFRESH_MS, run_refresh)
+            except Exception:
+                self._refresh_job = None
+
+        def run_refresh():
+            self._render_heatmap(heatmap_service, alert_service, geolocation_service)
+            if auto_refresh_var.get():
+                schedule_refresh_job()
+
+        ttk.Button(
+            controls,
+            text='Refresh Heatmap',
+            command=run_refresh,
+            style='Secondary.TButton'
+        ).pack(side=tk.LEFT)
+
+        ttk.Checkbutton(
+            controls,
+            text='Auto-refresh',
+            variable=auto_refresh_var,
+            command=lambda: schedule_refresh_job() if auto_refresh_var.get() else cancel_refresh_job(),
+        ).pack(side=tk.LEFT, padx=(10, 0))
+
+        frame.bind('<Destroy>', lambda _e: cancel_refresh_job())
+        run_refresh()
 
         return frame
 

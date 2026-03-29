@@ -4,8 +4,21 @@
 
 The Emergency Alert System provides a complete REST API for managing emergency incidents, alerts, notifications, and analytics. Built with Flask, it features JWT authentication, geolocation services, real-time notifications, and comprehensive analytics.
 
+Maintenance note (2026-03-29): The desktop runtime also exposes an internal local phone broadcast interface used by QR scan flows. This internal interface is separate from the Flask REST API base URL documented in this file.
+
 **API Version**: 2.0  
 **Base URL**: `http://localhost:5000/api`
+
+### Desktop Internal Phone Broadcast Interface (Non-Flask)
+
+When a global alarm is activated in the desktop app, an embedded local HTTP service is used for phone alarm clients via QR code.
+
+- `GET /phone-alarm` - phone emergency page with red bell UI
+- `GET /phone-alarm/state` - JSON alarm state
+- `GET /phone-alarm/siren.wav` - cached siren audio
+- `GET /phone-alarm/health` - service health status
+
+These routes are served on an ephemeral local port and are intended for LAN/desktop-session usage rather than public API integration.
 
 ---
 

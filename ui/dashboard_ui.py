@@ -623,6 +623,9 @@ class DashboardUI:
         controls = ttk.Frame(shell)
         controls.pack(fill=tk.X, pady=(0, 8))
 
+        live_refresh_var = tk.BooleanVar(value=False)
+        refresh_job = {'id': None}
+
         feed_list = tk.Listbox(
             shell,
             height=12,
@@ -680,6 +683,38 @@ class DashboardUI:
             style='Secondary.TButton'
         ).pack(side=tk.LEFT)
 
+        ttk.Checkbutton(
+            controls,
+            text='Auto-refresh',
+            variable=live_refresh_var,
+            command=lambda: toggle_live_refresh(),
+        ).pack(side=tk.RIGHT)
+
+        def cancel_live_refresh():
+            if refresh_job['id'] is not None:
+                try:
+                    shell.after_cancel(refresh_job['id'])
+                except Exception:
+                    pass
+                refresh_job['id'] = None
+
+        def schedule_live_refresh(delay_ms: int):
+            cancel_live_refresh()
+            if not live_refresh_var.get():
+                return
+            try:
+                refresh_job['id'] = shell.after(delay_ms, refresh_panel)
+            except Exception:
+                refresh_job['id'] = None
+
+        def toggle_live_refresh():
+            if live_refresh_var.get():
+                refresh_panel(force=True)
+                schedule_live_refresh(5000)
+            else:
+                cancel_live_refresh()
+                feed_status_var.set('Live sync: Manual mode (auto-refresh off)')
+
         def refresh_panel(force: bool = False):
             if not parent.winfo_exists():
                 return
@@ -722,9 +757,20 @@ class DashboardUI:
 
             if force:
                 return
-            parent.after(2000, refresh_panel)
 
-        refresh_panel()
+            if live_refresh_var.get():
+                next_interval_ms = 2500 if alarm_active else 5000
+                feed_status_var.set(
+                    f"Live sync: {'ALARM ACTIVE' if alarm_active else 'Monitoring'} | Auto-refresh every {next_interval_ms // 1000}s"
+                )
+                schedule_live_refresh(next_interval_ms)
+            else:
+                feed_status_var.set(
+                    f"Live sync: {'ALARM ACTIVE' if alarm_active else 'Monitoring'} | Manual mode"
+                )
+
+        shell.bind('<Destroy>', lambda _e: cancel_live_refresh())
+        refresh_panel(force=True)
 
     def _show_realtime_diagnostics_panel(self, parent):
         """Show one-panel diagnostics for voice and local alarm readiness."""

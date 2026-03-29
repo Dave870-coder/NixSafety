@@ -22,6 +22,8 @@ except Exception:
 class AlertsViewerUI:
     """Alerts viewing and workflow interface"""
 
+    AUTO_REFRESH_MS = 30000
+
     def __init__(self, alert_service: AlertService, user_service: UserService,
                  notification_service=None, external_device_service=None,
                  alarm_engine=None, government_report_service=None,
@@ -39,10 +41,17 @@ class AlertsViewerUI:
         self.search_var = None
         self.scope_var = None
         self.context_menu = None
+        self._refresh_job = None
+        self._viewer_frame = None
+        self._type_var = None
+        self._severity_var = None
+        self._location_var = None
+        self._hours_var = None
 
     def create_viewer_ui(self, parent, user) -> tk.Frame:
         self.current_user = user
         viewer_frame = ttk.Frame(parent, padding="20")
+        self._viewer_frame = viewer_frame
 
         role_title = {
             'citizen': 'Citizen Incident Feed',
@@ -72,6 +81,7 @@ class AlertsViewerUI:
 
         ttk.Label(filter_row, text="Type:").pack(side=tk.LEFT, padx=5)
         type_var = tk.StringVar(value="All")
+        self._type_var = type_var
         all_alerts = self.alert_service.get_all_alerts()
         incident_types = sorted(set(a.incident_type for a in all_alerts))
         incident_types.insert(0, "All")
@@ -81,6 +91,7 @@ class AlertsViewerUI:
 
         ttk.Label(filter_row, text="Severity:").pack(side=tk.LEFT, padx=5)
         severity_var = tk.StringVar(value="All")
+        self._severity_var = severity_var
         severity_combo = ttk.Combobox(filter_row, textvariable=severity_var,
                                      values=['All', 'low', 'medium', 'high', 'critical'],
                                      state='readonly', width=15)
@@ -88,11 +99,13 @@ class AlertsViewerUI:
 
         ttk.Label(filter_row, text="Location:").pack(side=tk.LEFT, padx=5)
         location_var = tk.StringVar()
+        self._location_var = location_var
         location_entry = ttk.Entry(filter_row, textvariable=location_var, width=20)
         location_entry.pack(side=tk.LEFT, padx=5)
 
         ttk.Label(filter_row, text="Hours:").pack(side=tk.LEFT, padx=5)
         hours_var = tk.StringVar(value="24")
+        self._hours_var = hours_var
         hours_combo = ttk.Combobox(filter_row, textvariable=hours_var,
                                   values=["1", "6", "12", "24", "48", "All"],
                                   state='readonly', width=10)
@@ -148,11 +161,12 @@ class AlertsViewerUI:
         )
         reset_btn.pack(side=tk.LEFT, padx=5)
 
-        self.auto_refresh_var = tk.BooleanVar(value=True)
+        self.auto_refresh_var = tk.BooleanVar(value=False)
         auto_refresh = ttk.Checkbutton(
             button_row,
-            text="Auto-refresh (15s)",
-            variable=self.auto_refresh_var
+            text="Auto-refresh (30s)",
+            variable=self.auto_refresh_var,
+            command=self._toggle_auto_refresh
         )
         auto_refresh.pack(side=tk.RIGHT, padx=5)
 
@@ -250,17 +264,56 @@ class AlertsViewerUI:
         self.info_label.pack()
 
         self._load_alerts("All", "All", "", "24", self.scope_var.get() if self.scope_var else 'Role Queue')
+        viewer_frame.bind('<Destroy>', lambda _e: self._cancel_refresh())
         self._schedule_refresh()
         return viewer_frame
 
-    def _schedule_refresh(self):
-        if self.auto_refresh_var and self.auto_refresh_var.get():
+    def _cancel_refresh(self):
+        if self._refresh_job and self.alerts_tree:
             try:
-                self._load_alerts()
+                self.alerts_tree.after_cancel(self._refresh_job)
             except Exception:
                 pass
-        if self.alerts_tree:
-            self.alerts_tree.after(15000, self._schedule_refresh)
+        self._refresh_job = None
+
+    def _toggle_auto_refresh(self):
+        if self.auto_refresh_var and self.auto_refresh_var.get():
+            self._schedule_refresh()
+        else:
+            self._cancel_refresh()
+
+    def _current_scope_value(self) -> str:
+        return self.scope_var.get() if self.scope_var else 'Role Queue'
+
+    def _schedule_refresh(self):
+        self._cancel_refresh()
+
+        if not self.alerts_tree:
+            return
+        try:
+            if not self.alerts_tree.winfo_exists():
+                return
+        except Exception:
+            return
+
+        if not (self.auto_refresh_var and self.auto_refresh_var.get()):
+            return
+
+        try:
+            self._load_alerts(
+                self._type_var.get() if self._type_var else "All",
+                self._severity_var.get() if self._severity_var else "All",
+                self._location_var.get() if self._location_var else "",
+                self._hours_var.get() if self._hours_var else "24",
+                self._current_scope_value(),
+            )
+        except Exception:
+            pass
+
+        try:
+            self._refresh_job = self.alerts_tree.after(self.AUTO_REFRESH_MS, self._schedule_refresh)
+        except Exception:
+            self._refresh_job = None
 
     def _quick_search(self):
         keyword = (self.search_var.get() if self.search_var else '').strip().lower()

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
 NixSafety Dashboard Comprehensive Verification
-Tests all features including government escalation and broadcast alert controls
+Tests core desktop features including escalation, reports, and phone broadcast.
 """
 import sys
 import os
+import time
 from pathlib import Path
 
 # UTF-8 setup
@@ -24,9 +25,9 @@ print("NIXSAFETY DESKTOP APP - COMPREHENSIVE VERIFICATION & HEALTH CHECK")
 print("=" * 80 + "\n")
 
 # ============================================================================
-# PART 1: Verify no Bluetooth/Socket connections
+# PART 1: Verify core modules import
 # ============================================================================
-print("[PART 1] Verification - No Bluetooth/Socket Connections")
+print("[PART 1] Verification - Core Module Imports")
 print("-" * 80)
 
 import_tests = [
@@ -57,15 +58,14 @@ for test_name, test_func in import_tests:
 print()
 
 # ============================================================================
-# PART 2: Check for Bluetooth/Socket in source code
+# PART 2: Check for unsupported transport usage in source code
 # ============================================================================
-print("[PART 2] Source Code Analysis - Bluetooth/Socket Detection")
+print("[PART 2] Source Code Analysis - Bluetooth/WebSocket Detection")
 print("-" * 80)
 
 forbidden_keywords = {
     'bluetooth': 'Bluetooth connections',
     'bleak': 'Bleak BLE library',
-    'socket': 'Socket connections',
     'ws://': 'WebSocket protocol',
     'wss://': 'WebSocket secure',
 }
@@ -91,17 +91,10 @@ for filename in files_to_check:
             
             found_keywords = [kw for kw in forbidden_keywords.keys() if kw.lower() in content]
             
-            # Filter out false positives
             if found_keywords:
-                if filename != 'services/external_device_service.py':  # allowed to have 'so' in text
-                    print(f"  {filename:40s} ...", end=" ", flush=True)
-                    if found_keywords == ['socket']:  # 'socket' in casual text is OK
-                        print("[OK]")
-                    else:
-                        print(f"[WARN] Contains: {', '.join(found_keywords)}")
-                        code_issues.append((filename, found_keywords))
-                else:
-                    print(f"  {filename:40s} ... [OK]")
+                print(f"  {filename:40s} ...", end=" ", flush=True)
+                print(f"[WARN] Contains: {', '.join(found_keywords)}")
+                code_issues.append((filename, found_keywords))
             else:
                 print(f"  {filename:40s} ... [OK]")
         except Exception as e:
@@ -184,10 +177,11 @@ if db:
     if alert_service and test_user_id:
         try:
             print("  Logging test alert...", end=" ", flush=True)
+            run_token = int(time.time())
             success, message, alert_id = alert_service.report_incident(
                 user_id=test_user_id,
-                incident_type="Test Emergency",
-                description="Testing escalation to government",
+                incident_type=f"Test Emergency {run_token}",
+                description=f"Testing escalation to government ({run_token})",
                 location="Test Location",
                 severity="high"
             )
@@ -280,6 +274,59 @@ for feature_name, components in dashboard_features.items():
 print()
 
 # ============================================================================
+# PART 5: Phone Broadcast Runtime Checks
+# ============================================================================
+print("[PART 5] Phone Broadcast Runtime Checks")
+print("-" * 80)
+
+phone_bridge_failures = []
+
+if db:
+    try:
+        from services.external_device_service import ExternalDeviceService
+
+        print("  Initializing phone broadcast service...", end=" ", flush=True)
+        ext_service = ExternalDeviceService(db)
+        print("[OK]")
+
+        print("  Fetching phone broadcast URLs...", end=" ", flush=True)
+        access_urls = ext_service.get_phone_audio_access_urls()
+        if not access_urls:
+            raise RuntimeError("No phone access URLs returned")
+        print(f"[OK] ({len(access_urls)} URL(s))")
+
+        print("  Activating phone broadcast state...", end=" ", flush=True)
+        phone_on = ext_service.activate_phone_audio_broadcast(
+            {
+                'incident_type': 'Verification Emergency',
+                'location': 'Verification Zone',
+                'description': 'Phone broadcast verification run',
+            },
+            'critical',
+        )
+        if not phone_on:
+            raise RuntimeError("activate_phone_audio_broadcast returned False")
+        print("[OK]")
+
+        print("  Verifying active state...", end=" ", flush=True)
+        state_active = ext_service.get_phone_audio_state().get('active')
+        if not state_active:
+            raise RuntimeError("Phone state did not become active")
+        print("[OK]")
+
+        print("  Deactivating phone broadcast state...", end=" ", flush=True)
+        ext_service.deactivate_phone_audio_broadcast(reason='Verification complete')
+        state_inactive = ext_service.get_phone_audio_state().get('active')
+        if state_inactive:
+            raise RuntimeError("Phone state remained active after deactivation")
+        print("[OK]")
+    except Exception as e:
+        print(f"[FAILED] {str(e)[:60]}")
+        phone_bridge_failures.append(("Phone broadcast runtime check", e))
+
+print()
+
+# ============================================================================
 # FINAL SUMMARY
 # ============================================================================
 print("=" * 80)
@@ -288,14 +335,16 @@ print("=" * 80 + "\n")
 
 issues_found = len(import_failures) + len(code_issues)
 issues_found += len(feature_failures)
+issues_found += len(phone_bridge_failures)
 
 if issues_found == 0:
     print("[OK] *** ALL VERIFICATIONS PASSED ***\n")
-    print("[OK] No Bluetooth connections found")
+    print("[OK] No Bluetooth dependencies found")
     print("[OK] No WebSocket connections found")
     print("[OK] All core modules load successfully")
     print("[OK] Government escalation feature working")
     print("[OK] Broadcast alert control functional")
+    print("[OK] Phone broadcast runtime checks passed")
     print("[OK] Dashboard features available")
     print("[OK] Report generation operational")
     print("\n[OK] The desktop app is ready for production use!")
@@ -313,5 +362,9 @@ else:
     if feature_failures:
         print("\nFeature Test Failures:")
         for name, error in feature_failures:
+            print(f"  - {name}: {str(error)[:60]}")
+    if phone_bridge_failures:
+        print("\nPhone Broadcast Failures:")
+        for name, error in phone_bridge_failures:
             print(f"  - {name}: {str(error)[:60]}")
     sys.exit(1)

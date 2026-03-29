@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=NixSafety Desktop
+Comment=Emergency coordination desktop application
+Exec=/opt/NixSafety/nixsafety-desktop
+Terminal=false
+Categories=Utility;
+StartupNotify=true

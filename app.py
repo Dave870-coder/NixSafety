@@ -6,12 +6,25 @@ Main Application (Desktop GUI with Tkinter)
 import os
 import sys
 import time
+import ipaddress
+import atexit
 import tkinter as tk
 from tkinter import ttk, messagebox
 import threading
 import importlib
 import random
 from pathlib import Path
+from urllib.parse import urlparse
+
+try:
+    import msvcrt  # Windows file lock support
+except Exception:
+    msvcrt = None
+
+try:
+    import fcntl  # Unix file lock support
+except Exception:
+    fcntl = None
 
 
 # Keep execution anchored to the project folder for reliable relative imports and files.
@@ -56,6 +69,60 @@ def _maybe_reexec_in_project_venv() -> None:
 
 
 _maybe_reexec_in_project_venv()
+
+
+_APP_LOCK_HANDLE = None
+_APP_LOCK_PATH = PROJECT_ROOT / '.nixsafety_app.lock'
+
+
+def _acquire_single_instance_lock() -> tuple[bool, str]:
+    """Acquire process lock so only one desktop instance runs at a time."""
+    global _APP_LOCK_HANDLE
+
+    try:
+        lock_file = open(_APP_LOCK_PATH, 'a+', encoding='utf-8')
+        lock_file.seek(0)
+        lock_file.truncate(0)
+        lock_file.write(str(os.getpid()))
+        lock_file.flush()
+
+        if os.name == 'nt' and msvcrt:
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+        elif fcntl:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            # If platform locking is unavailable, continue without hard lock.
+            pass
+
+        _APP_LOCK_HANDLE = lock_file
+        return True, 'ok'
+    except Exception:
+        return False, 'Another NixSafety desktop instance is already running.'
+
+
+def _release_single_instance_lock() -> None:
+    global _APP_LOCK_HANDLE
+    if not _APP_LOCK_HANDLE:
+        return
+
+    try:
+        if os.name == 'nt' and msvcrt:
+            _APP_LOCK_HANDLE.seek(0)
+            msvcrt.locking(_APP_LOCK_HANDLE.fileno(), msvcrt.LK_UNLCK, 1)
+        elif fcntl:
+            fcntl.flock(_APP_LOCK_HANDLE.fileno(), fcntl.LOCK_UN)
+    except Exception:
+        pass
+
+    try:
+        _APP_LOCK_HANDLE.close()
+    except Exception:
+        pass
+
+    _APP_LOCK_HANDLE = None
+
+
+atexit.register(_release_single_instance_lock)
 
 from database import DatabaseManager
 from services import (
@@ -202,16 +269,27 @@ class EmergencyAlertApp:
         # Adaptive window sizing based on screen resolution
         if screen_width >= 3840:  # 4K display / projector
             window_w, window_h = 2560, 1440
-            self.root.minsize(1920, 1080)
+            min_w, min_h = 1920, 1080
         elif screen_width >= 2560:  # High-res or multiple monitors
             window_w, window_h = 1920, 1080
-            self.root.minsize(1200, 900)
+            min_w, min_h = 1200, 900
         elif screen_width >= 1920:  # Full HD
             window_w, window_h = 1400, 900
-            self.root.minsize(1000, 700)
+            min_w, min_h = 1000, 700
         else:  # Laptop or small screen
             window_w, window_h = 1100, 700
-            self.root.minsize(900, 600)
+            min_w, min_h = 900, 600
+
+        # Clamp target size for small displays/IDE hosted windows.
+        max_w = max(800, screen_width - 60)
+        max_h = max(520, screen_height - 90)
+        window_w = min(window_w, max_w)
+        window_h = min(window_h, max_h)
+
+        # Keep minimums realistic for small screens while preserving desktop usability.
+        min_w = min(min_w, max(760, int(screen_width * 0.85)))
+        min_h = min(min_h, max(500, int(screen_height * 0.80)))
+        self.root.minsize(min_w, min_h)
         
         # Center window on screen
         x = (screen_width - window_w) // 2
@@ -231,9 +309,12 @@ class EmergencyAlertApp:
         self.notification_service = NotificationService(self.db)
         self.external_device_service = ExternalDeviceService(self.db) if ExternalDeviceService else None
         self.alarm_engine = AlarmEngine(self.db)
-        self.realtime_monitor = RealtimeMonitorService(self.db, poll_seconds=3)
+        self.realtime_monitor = RealtimeMonitorService(self.db, poll_seconds=5)
         self.government_report_service = GovernmentReportService()
         self.voice_alert_service = VoiceAlertService()
+
+        # Remove known demo alerts on startup so all dashboards remain production-clean.
+        self._purge_demo_alerts_on_startup()
         
         # Current user
         self.current_user = None
@@ -261,6 +342,18 @@ class EmergencyAlertApp:
         self._setup_styles(self.theme_mode)
         self._setup_ui()
         self.root.bind('<Configure>', self._on_root_resize)
+
+    def _purge_demo_alerts_on_startup(self):
+        """Purge demo-seeded alert rows unless explicitly disabled."""
+        if os.getenv('NIXSAFETY_KEEP_DEMO_DATA', '').strip().lower() in {'1', 'true', 'yes'}:
+            return
+
+        try:
+            removed = self.alert_service.purge_demo_alerts()
+            if removed:
+                print(f"[INFO] Removed {removed} demo alert(s) from operational views.")
+        except Exception as exc:
+            print(f"[WARNING] Demo alert purge failed during startup: {exc}")
     
     def _load_app_icon(self):
         """Load app icon from file with graceful fallback."""
@@ -649,6 +742,21 @@ class EmergencyAlertApp:
                 cursor='hand2'
             )
             stop_alarm.pack(side=tk.LEFT, padx=2)
+
+            show_qr = tk.Button(
+                alarm_ctrl,
+                text="▣ QR",
+                command=self._show_phone_broadcast_qr,
+                bg='#1e3a8a',
+                fg='#ffffff',
+                activebackground='#1e40af',
+                relief=tk.FLAT,
+                font=("Segoe UI", 8, "bold"),
+                padx=7,
+                pady=4,
+                cursor='hand2'
+            )
+            show_qr.pack(side=tk.LEFT, padx=(2, 2))
 
             self._broadcast_status_label = tk.Label(
                 alarm_ctrl,
@@ -1218,12 +1326,28 @@ class EmergencyAlertApp:
         )
         if ok:
             self.alarm_engine.start_alarm(duration_seconds=None)
+            phone_audio_url = None
+            if self.external_device_service:
+                self.external_device_service.activate_phone_audio_broadcast(
+                    {
+                        'incident_type': 'Global Emergency Broadcast',
+                        'location': 'NixSafety Coverage Area',
+                        'description': f'Manual alarm activated by {self.current_user.name}',
+                    },
+                    'high' if is_citizen else 'critical',
+                )
+                urls = self.external_device_service.get_phone_audio_access_urls()
+                if urls:
+                    phone_audio_url = urls[0]
             try:
                 self.voice_alert_service.speak_predefined('evacuation', is_async=True)
             except Exception:
                 pass
             self._set_broadcast_status('Alarm Active', success=True)
-            messagebox.showinfo('Global Alarm', 'Alarm started locally and notifications are active.')
+            message = 'Alarm started locally and notifications are active.'
+            if phone_audio_url:
+                message += f'\n\nPhone audio link:\n{phone_audio_url}'
+            messagebox.showinfo('Global Alarm', message)
         else:
             self._set_broadcast_status('Broadcast Failed', success=False, reason=msg)
             messagebox.showwarning('Global Alarm', msg)
@@ -1251,6 +1375,10 @@ class EmergencyAlertApp:
         )
         if ok:
             self.alarm_engine.stop_alarm()
+            if self.external_device_service:
+                self.external_device_service.deactivate_phone_audio_broadcast(
+                    reason=f'Alarm cleared by {self.current_user.name}'
+                )
             try:
                 self.voice_alert_service.speak_predefined('all_clear', is_async=True)
             except Exception:
@@ -1282,6 +1410,197 @@ class EmergencyAlertApp:
             )
         except Exception:
             return
+
+    def _get_primary_phone_audio_url(self) -> str | None:
+        if not self.external_device_service:
+            return None
+        try:
+            urls = self.external_device_service.get_phone_audio_access_urls()
+            if not urls:
+                return None
+
+            # Prefer private LAN addresses so QR scans from phones work off-device.
+            for candidate in urls:
+                try:
+                    parsed = urlparse(candidate)
+                    host = parsed.hostname
+                    if not host:
+                        continue
+                    ip = ipaddress.ip_address(host)
+                    if ip.is_loopback:
+                        continue
+                    if ip.is_private:
+                        return candidate
+                except Exception:
+                    # For hostname links, still avoid localhost aliases.
+                    try:
+                        parsed = urlparse(candidate)
+                        host = (parsed.hostname or '').lower()
+                        if host and host not in {'localhost', '127.0.0.1'}:
+                            return candidate
+                    except Exception:
+                        continue
+
+            return urls[0]
+        except Exception:
+            return None
+
+    def _show_phone_broadcast_qr(self):
+        if not self.current_user:
+            return
+
+        if not self.external_device_service:
+            messagebox.showwarning('Phone Broadcast QR', 'Phone broadcast service is unavailable in this session.')
+            return
+
+        try:
+            urls = self.external_device_service.get_phone_audio_access_urls()
+        except Exception:
+            urls = []
+
+        primary = self._get_primary_phone_audio_url()
+        if primary and primary in urls:
+            ordered_urls = [primary] + [u for u in urls if u != primary]
+        else:
+            ordered_urls = list(urls)
+
+        if not ordered_urls:
+            messagebox.showwarning('Phone Broadcast QR', 'Phone broadcast link is unavailable in this session.')
+            return
+
+        url_index = {'value': 0}
+        active_url = {'value': ordered_urls[0]}
+
+        qr_window = tk.Toplevel(self.root)
+        qr_window.title('Phone Broadcast QR')
+        qr_window.geometry('360x470')
+        qr_window.configure(bg='#f8fafc')
+        qr_window.resizable(False, False)
+        qr_window.transient(self.root)
+
+        tk.Label(
+            qr_window,
+            text='Scan to Join Alarm Broadcast',
+            font=('Segoe UI', 11, 'bold'),
+            bg='#f8fafc',
+            fg='#0f172a',
+        ).pack(pady=(14, 8))
+
+        qr_rendered = False
+        qr_label = tk.Label(qr_window, bg='#f8fafc')
+        qr_label.pack(pady=(0, 8))
+
+        def _render_qr_for_current_url():
+            current_url = active_url['value']
+            try:
+                qrcode = importlib.import_module('qrcode')
+                from PIL import Image, ImageTk
+
+                qr = qrcode.QRCode(version=1, box_size=8, border=2)
+                qr.add_data(current_url)
+                qr.make(fit=True)
+                img = qr.make_image(fill_color='black', back_color='white')
+                if hasattr(img, 'convert'):
+                    img = img.convert('RGB')
+                img = img.resize((240, 240), Image.Resampling.NEAREST)
+                photo = ImageTk.PhotoImage(img)
+                qr_label.configure(image=photo, text='')
+                qr_label.image = photo
+                return True
+            except Exception:
+                qr_label.configure(
+                    image='',
+                    text='QR library unavailable.\nUse the link below on phone devices.',
+                    font=('Segoe UI', 10),
+                    fg='#334155',
+                )
+                qr_label.image = None
+                return False
+
+        qr_rendered = _render_qr_for_current_url()
+
+        if qr_rendered:
+            tk.Label(
+                qr_window,
+                text='Keep this screen visible for responders to scan.',
+                font=('Segoe UI', 9),
+                bg='#f8fafc',
+                fg='#334155',
+            ).pack(pady=(0, 8))
+
+        url_entry = tk.Entry(qr_window, font=('Consolas', 9), justify='center')
+        url_entry.insert(0, active_url['value'])
+        url_entry.configure(state='readonly', readonlybackground='#ffffff', fg='#0f172a')
+        url_entry.pack(fill=tk.X, padx=14, pady=(4, 10))
+
+        if len(ordered_urls) > 1:
+            tk.Label(
+                qr_window,
+                text='If scan fails, switch to another detected network URL.',
+                font=('Segoe UI', 8),
+                bg='#f8fafc',
+                fg='#64748b',
+            ).pack(pady=(0, 6))
+
+        def _copy_link():
+            try:
+                qr_window.clipboard_clear()
+                qr_window.clipboard_append(active_url['value'])
+                messagebox.showinfo('Phone Broadcast QR', 'Link copied to clipboard.')
+            except Exception as exc:
+                messagebox.showwarning('Phone Broadcast QR', f'Copy failed: {exc}')
+
+        def _next_link():
+            if len(ordered_urls) <= 1:
+                return
+            url_index['value'] = (url_index['value'] + 1) % len(ordered_urls)
+            active_url['value'] = ordered_urls[url_index['value']]
+
+            url_entry.configure(state='normal')
+            url_entry.delete(0, tk.END)
+            url_entry.insert(0, active_url['value'])
+            url_entry.configure(state='readonly')
+            _render_qr_for_current_url()
+
+        btn_row = tk.Frame(qr_window, bg='#f8fafc')
+        btn_row.pack(fill=tk.X, padx=14, pady=(0, 12))
+
+        if len(ordered_urls) > 1:
+            tk.Button(
+                btn_row,
+                text='Next URL',
+                command=_next_link,
+                bg='#1d4ed8',
+                fg='white',
+                relief=tk.FLAT,
+                padx=10,
+                pady=5,
+                cursor='hand2',
+            ).pack(side=tk.LEFT, padx=(0, 6))
+
+        tk.Button(
+            btn_row,
+            text='Copy Link',
+            command=_copy_link,
+            bg='#0f766e',
+            fg='white',
+            relief=tk.FLAT,
+            padx=10,
+            pady=5,
+            cursor='hand2',
+        ).pack(side=tk.LEFT)
+
+        tk.Button(
+            btn_row,
+            text='Close',
+            command=qr_window.destroy,
+            bg='#334155',
+            fg='white',
+            relief=tk.FLAT,
+            padx=10,
+            pady=5,
+            cursor='hand2',
+        ).pack(side=tk.RIGHT)
 
     # Route verified alerts into the right alarm profile and UI refresh behavior.
     def _handle_verified_alert_broadcast(self, alert, source: str = 'global'):
@@ -1399,6 +1718,18 @@ def main():
     # Normalize interpreter/environment before creating GUI.
     _maybe_reexec_in_project_venv()
 
+    lock_ok, lock_msg = _acquire_single_instance_lock()
+    if not lock_ok:
+        print(lock_msg)
+        try:
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showwarning('Already Running', lock_msg)
+            root.destroy()
+        except Exception:
+            pass
+        return
+
     loaded, error_message = _preload_required_modules()
     if not loaded:
         startup_help = (
@@ -1445,6 +1776,8 @@ def main():
         except Exception:
             pass
         raise
+    finally:
+        _release_single_instance_lock()
 
 
 if __name__ == "__main__":
